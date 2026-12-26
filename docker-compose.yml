@@ -1,0 +1,55 @@
+# ---------------------------------------------------------------------------
+# Main lab stack: one Redis + one Django app (+ optional Redis Insight UI).
+#
+#   docker compose up -d                 # redis + web
+#   docker compose --profile ui up -d    # also start Redis Insight on :5540
+#   docker compose exec redis redis-cli  # open a CLI for module 00 drills
+#
+# Module 06 (replication / Sentinel / persistence) has its own compose file
+# in modules/06-persistence-ha/ so it never clashes with this one.
+# ---------------------------------------------------------------------------
+services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: lab-redis
+    ports:
+      - "6379:6379"
+    # Turn AOF on so you can watch appendonly.aof grow (see module 06).
+    # maxmemory + allkeys-lru make eviction observable in module 06 too.
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 100mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  web:
+    build: .
+    container_name: lab-web
+    # runserver is fine for a lab; never use it in production.
+    command: python django_app/manage.py runserver 0.0.0.0:8000
+    ports:
+      - "8000:8000"
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - .:/app            # live-reload: edit code on your Mac, Django restarts
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  redisinsight:
+    image: redis/redisinsight:latest
+    container_name: lab-redisinsight
+    profiles: ["ui"]      # only starts with --profile ui
+    ports:
+      - "5540:5540"       # open http://localhost:5540, add host "redis" port 6379
+
+volumes:
+  redis-data:
