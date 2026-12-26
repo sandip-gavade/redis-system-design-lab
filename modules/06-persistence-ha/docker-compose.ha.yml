@@ -1,0 +1,52 @@
+# ---------------------------------------------------------------------------
+# MODULE 06 — Replication + Sentinel failover on your laptop.
+#
+#   docker compose -f modules/06-persistence-ha/docker-compose.ha.yml up -d
+#   docker compose -f modules/06-persistence-ha/docker-compose.ha.yml exec sentinel-1 \
+#       redis-cli -p 26379 SENTINEL get-master-addr-by-name mymaster
+#   docker compose -f modules/06-persistence-ha/docker-compose.ha.yml stop redis-primary
+#   # wait ~10s, ask Sentinel again: a replica has been promoted.
+#
+# Ports are 7000+ so this never clashes with the main stack on 6379.
+# ---------------------------------------------------------------------------
+services:
+  redis-primary:
+    image: redis:7.4-alpine
+    container_name: ha-primary
+    command: redis-server --appendonly yes
+    ports: ["7000:6379"]
+
+  redis-replica-1:
+    image: redis:7.4-alpine
+    container_name: ha-replica-1
+    # --replicaof makes this node copy everything from the primary.
+    # Replication is ASYNC: an ack to the client does not mean replicas have it.
+    command: redis-server --replicaof redis-primary 6379 --appendonly yes
+    ports: ["7001:6379"]
+    depends_on: [redis-primary]
+
+  redis-replica-2:
+    image: redis:7.4-alpine
+    container_name: ha-replica-2
+    command: redis-server --replicaof redis-primary 6379 --appendonly yes
+    ports: ["7002:6379"]
+    depends_on: [redis-primary]
+
+  # Three Sentinels: failover needs a QUORUM (2 of 3) to agree the primary is
+  # down, and a majority to elect the Sentinel that performs the failover.
+  # Sentinel rewrites its config file, so each one gets a writable copy.
+  sentinel-1: &sentinel
+    image: redis:7.4-alpine
+    container_name: ha-sentinel-1
+    entrypoint: ["sh", "-c", "cp /conf/sentinel.conf /tmp/sentinel.conf && redis-sentinel /tmp/sentinel.conf"]
+    volumes: ["./sentinel.conf:/conf/sentinel.conf:ro"]
+    ports: ["27001:26379"]
+    depends_on: [redis-primary, redis-replica-1, redis-replica-2]
+  sentinel-2:
+    <<: *sentinel
+    container_name: ha-sentinel-2
+    ports: ["27002:26379"]
+  sentinel-3:
+    <<: *sentinel
+    container_name: ha-sentinel-3
+    ports: ["27003:26379"]
